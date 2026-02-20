@@ -6,6 +6,7 @@ import { defaultRuntime, type RuntimeEnv } from "../runtime.js";
 import { clearActiveProgressLine } from "../terminal/progress-line.js";
 import { getConsoleSettings, shouldLogSubsystemToConsole } from "./console.js";
 import { type LogLevel, levelToMinLevel } from "./levels.js";
+import { emitDiagnosticEvent } from "../infra/diagnostic-events.js";
 import { getChildLogger, isFileLogLevelEnabled } from "./logger.js";
 import { loggingState } from "./state.js";
 
@@ -282,6 +283,10 @@ export function createSubsystemLogger(subsystem: string): SubsystemLogger {
       fileMeta = Object.keys(rest).length > 0 ? rest : undefined;
     }
     logToFile(getFileLogger(), level, message, fileMeta);
+    // Supplementary structured path: persist warn/error/fatal to diag-events for alerting and analytics.
+    if (level === "warn" || level === "error" || level === "fatal") {
+      emitDiagnosticEvent({ type: "log.entry", subsystem, level, message, meta: fileMeta });
+    }
     if (!shouldLogToConsole(level, { level: consoleSettings.level })) {
       return;
     }

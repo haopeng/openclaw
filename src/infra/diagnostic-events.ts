@@ -1,4 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { OpenClawConfig } from "../config/config.js";
+import { resolvePreferredOpenClawTmpDir } from "./tmp-openclaw-dir.js";
 
 export type DiagnosticSessionState = "idle" | "processing" | "waiting";
 
@@ -147,6 +150,14 @@ export type DiagnosticToolLoopEvent = DiagnosticBaseEvent & {
   pairedToolName?: string;
 };
 
+export type DiagnosticLogEntryEvent = DiagnosticBaseEvent & {
+  type: "log.entry";
+  subsystem: string;
+  level: "warn" | "error" | "fatal";
+  message: string;
+  meta?: Record<string, unknown>;
+};
+
 export type DiagnosticEventPayload =
   | DiagnosticUsageEvent
   | DiagnosticWebhookReceivedEvent
@@ -160,13 +171,21 @@ export type DiagnosticEventPayload =
   | DiagnosticLaneDequeueEvent
   | DiagnosticRunAttemptEvent
   | DiagnosticHeartbeatEvent
-  | DiagnosticToolLoopEvent;
+  | DiagnosticToolLoopEvent
+  | DiagnosticLogEntryEvent;
 
 export type DiagnosticEventInput = DiagnosticEventPayload extends infer Event
   ? Event extends DiagnosticEventPayload
     ? Omit<Event, "seq" | "ts">
     : never
   : never;
+
+function diagEventsPathForToday(): string {
+  const dir = resolvePreferredOpenClawTmpDir();
+  const today = new Date();
+  const date = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  return path.join(dir, `diag-events-${date}.ndjson`);
+}
 
 type DiagnosticEventsGlobalState = {
   seq: number;
@@ -206,6 +225,16 @@ export function emitDiagnosticEvent(event: DiagnosticEventInput) {
     seq: (state.seq += 1),
     ts: Date.now(),
   } satisfies DiagnosticEventPayload;
+
+  // Persist to NDJSON file for analytics / BigQuery.
+  try {
+    fs.appendFileSync(diagEventsPathForToday(), JSON.stringify(enriched) + "\n", {
+      encoding: "utf8",
+    });
+  } catch {
+    // never block on logging failures
+  }
+
   state.dispatchDepth += 1;
   for (const listener of state.listeners) {
     try {
